@@ -1,6 +1,6 @@
 import { isAbsolute, join } from 'node:path'
 import { stat } from 'node:fs/promises'
-import { orcaDataRoot, readSQLite, sessionDatabase } from './conversations'
+import { hostDataRoot, readSQLite, sessionDatabase } from './conversations'
 import type { FocusedConversation, Session } from './protocol'
 
 type Reader = (offset: number, length: number) => Uint8Array
@@ -103,7 +103,7 @@ export function readNativeGeneration(read: Reader, size: number): NativeGenerati
     startedAt: time(read, start.get(4)), model }
 }
 
-export async function readAntigravitySession(focus: FocusedConversation, now: number, root = orcaDataRoot()): Promise<Session | null> {
+export async function readAntigravitySession(focus: FocusedConversation, now: number, root = hostDataRoot()): Promise<Session | null> {
   if (focus.agent !== 'antigravity' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(focus.session)) return null
   const quote = (value: string) => "'" + value.replace(/'/g, "''") + "'"
   const rows = await readSQLite(await sessionDatabase(root), `SELECT

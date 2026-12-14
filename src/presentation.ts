@@ -2,12 +2,19 @@ import type { ConversationAgent, QuotaCard, QuotaWindow, Session, Snapshot } fro
 import { isOrca, quotaSelection } from './metrics'
 import { ignoredQuotaModel } from './model-filter'
 export type Tone = 'neutral' | 'danger' | 'warning' | 'success' | 'accent'
+export const isNativeStats = (s: Pick<Session, 'statsSource'> | null | undefined): boolean =>
+  s?.statsSource === 'antigravity-native' || s?.statsSource === 'dsh-native'
+export const isNativeAgent = (agent: string | null | undefined): boolean => agent === 'antigravity' || agent === 'dsh'
+export const nativeSourceLabel = (s: Pick<Session, 'statsSource'>): string =>
+  s.statsSource === 'dsh-native' ? 'DSH' : 'Antigravity'
 export const speedValue = (s: Session): number => s.averageTPS ?? 0
-export const meanLabel = (s: Session): string => s.statsSource === 'antigravity-native' ? '原生请求均速' : '对话生成均速'
+export const meanLabel = (s: Session): string => isNativeStats(s) ? '原生请求均速' : '对话生成均速'
 export const speedNote = (s: Session): string => s.statsSource === 'antigravity-native'
   ? 'Antigravity 原生记录：输出 token（含思考）÷ 模型请求耗时（含首字等待，不含工具执行和用户停顿）。每个请求结束后更新；未提供实时输出速度。'
+  : s.statsSource === 'dsh-native'
+  ? 'DSH 原生记录：输出 token（含思考）÷ 模型请求耗时（含首字等待，不含工具执行和用户停顿）。每个请求结束后更新；未提供实时输出速度。'
   : 'Magpie 会话汇总：生成均速不含首字等待，共用会话的子代理计入主会话。'
-export const liveRate = (s: Session): string => rate(s.statsSource === 'antigravity-native' ? null : s.active ? s.liveTPS : 0)
+export const liveRate = (s: Session): string => rate(isNativeStats(s) ? null : s.active ? s.liveTPS : 0)
 export const isRunning = (s: Session): boolean => s.active > 0 || s.conversation?.running === true
 export const activityLabel = (s: Session): string => s.active > 0 ? s.liveTPS ? '正在输出' : '等待 token 输出'
   : s.conversation?.running ? '执行中 · 暂无 token 输出' : '空闲'
@@ -15,7 +22,7 @@ export const rate = (v: number | null | undefined): string => typeof v !== 'numb
   ? '—T/s' : `${v.toFixed(1).replace(/\.0$/, '')}T/s`
 export function conversationAgentLabel(value: ConversationAgent | null | undefined): string {
   if (!value) return ''
-  const names: Record<string, string> = { codex: 'Codex', claude: 'Claude', antigravity: 'Antigravity' }
+  const names: Record<string, string> = { codex: 'Codex', claude: 'Claude', antigravity: 'Antigravity', dsh: 'DeepSeek Harness' }
   return [value.agent ? names[value.agent] || value.agent : '', value.model, value.effort].filter(Boolean).join(' / ')
 }
 export const speedTone = (v: number): Tone => v < 20 ? 'danger' : v < 50 ? 'warning' : v <= 150 ? 'success' : 'accent'

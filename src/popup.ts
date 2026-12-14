@@ -1,10 +1,9 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import type { Snapshot } from './protocol'
-import { cchostSource } from './metrics'
 import { excerpt, sessionLabel } from './session-label'
 import { modelIcon } from './model-icon'
-import { activityLabel, currentQuota, currentSession, isRunning, liveRate, meanLabel, quotaTone, quotaWindowName, quotaWindows, ranked, remainingQuota, rate, resetTime, speedNote, speedTone, speedValue, startTime } from './presentation'
+import { activityLabel, currentQuota, currentSession, isNativeStats, isRunning, liveRate, meanLabel, quotaTone, quotaWindowName, quotaWindows, ranked, remainingQuota, rate, resetTime, speedNote, speedTone, speedValue, startTime } from './presentation'
 
 export function popupData(state: Snapshot) {
   const binding = currentQuota(state)
@@ -15,15 +14,13 @@ export function popupData(state: Snapshot) {
     quotas: state.showQuota ? quotaCards.flatMap(card => quotaWindows(card).map(w => ({
       name: `${card.averaged ? binding.label + ' 均值' : binding.cards.length > 1 ? card.name : binding.label} ${quotaWindowName(w.name, w.pool)}`,
       value: w.text ? w.display || '未提供' : w.remaining === null ? '未提供' : `剩余 ${remainingQuota(w.remaining)}`,
-      brand: cchostSource(card.provider) ? 'cchost' : '',
       remaining: w.remaining, reset: w.resetsAt ? resetTime(w.resetsAt) : '', tone: quotaTone(w.remaining),
       detail: card.averaged ? w.display : '', resetLabel: card.averaged ? '最早重置' : '重置',
     }))) : [], sessions: ranked(state.sessions).map(s => ({
       title: sessionLabel(s), prompt: excerpt(s.conversation?.prompt || '', 100), model: s.model, icon: modelIcon(s.model),
-      source: cchostSource(s.provider) || '',
       active: isRunning(s), activity: activityLabel(s), current: s.key === current?.key,
       speed: rate(s.averageTPS), live: liveRate(s), speedLabel: meanLabel(s), speedNote: speedNote(s),
-      startedLabel:s.statsSource==='antigravity-native'?'原生首个请求':'Magpie 首个请求',
+      startedLabel:isNativeStats(s)?'原生首个请求':'Magpie 首个请求',
       startedAt:startTime(s.startedAt),statsError:s.statsError,
       tone: s.averageTPS === null ? 'neutral' : speedTone(speedValue(s)),
     })) }

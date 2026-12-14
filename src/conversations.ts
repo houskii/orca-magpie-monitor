@@ -1,12 +1,25 @@
 import { execFile } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { ConversationPreview } from './protocol'
 
 const clean = (v: unknown, limit: number): string => typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, limit) : ''
+/** DSH stores [provider, model] as a JSON string in Orca's shared model option. */
+function normalizeModel(agent: string, model: string): string {
+  if (agent !== 'dsh' || !model.startsWith('[')) return model
+  try {
+    const parsed: unknown = JSON.parse(model)
+    if (Array.isArray(parsed)) {
+      const names = parsed.filter((value): value is string => typeof value === 'string' && value.length > 0)
+      if (names.length) return names[names.length - 1]
+    }
+  } catch { /* Keep the raw value when the host changes this format. */ }
+  return model
+}
 export function conversationAgent(value: Record<string, unknown>): { agent?: string; model?: string; effort?: string } {
-  const agent = clean(value.agent, 64), model = clean(value.model, 256), effort = clean(value.effort, 64)
+  const agent = clean(value.agent, 64), model = normalizeModel(agent, clean(value.model, 256)), effort = clean(value.effort, 64)
   return { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
 }
 export function conversationSQL(sessions: string[]): string | null {
@@ -40,14 +53,24 @@ export function parseConversations(payload: unknown): ConversationPreview[] {
       ...conversationAgent(v) }
   }).filter(v => v.session && v.orcaSession)
 }
-export function orcaDataRoot(): string {
-  return process.env.ORCA_USER_DATA_PATH || (process.platform === 'darwin'
-    ? join(homedir(), 'Library', 'Application Support', 'orca')
-    : join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'orca'))
+export function hostDataRoot(moduleUrl = import.meta.url): string {
+  const versionDir = dirname(dirname(fileURLToPath(moduleUrl)))
+  const pluginsDir = dirname(dirname(versionDir))
+  // Installed workers live under <userData>/plugins/<key>/<contentHash>/src.
+  if (basename(pluginsDir) === 'plugins' && /^[a-f0-9]{64}$/.test(basename(versionDir))) {
+    return dirname(pluginsDir)
+  }
+
+  const wailmer = /^wailmer(?:[ .-]|$)/i.test(basename(process.execPath))
+  const appDir = wailmer ? 'wailmer' : 'orca'
+  const override = process.env[wailmer ? 'WAILMER_USER_DATA_PATH' : 'ORCA_USER_DATA_PATH']
+  return override || (process.platform === 'darwin'
+    ? join(homedir(), 'Library', 'Application Support', appDir)
+    : join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), appDir))
 }
 /** The domain store replaces the legacy journal. Once present it is authoritative:
  *  missing rows and read failures must not resurrect an older provider handle. */
-export async function sessionDatabase(root = orcaDataRoot()): Promise<string> {
+export async function sessionDatabase(root = hostDataRoot()): Promise<string> {
   const current = join(root, 'agent-session-domain.db')
   try {
     if (!(await stat(current)).isFile()) throw new Error('Orca conversation store is not a file')

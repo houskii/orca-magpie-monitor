@@ -58,6 +58,10 @@ test('native request means are labeled separately and do not invent live TPS', (
   assert.equal(row.speedLabel, '原生请求均速')
   assert.equal(row.startedLabel, '原生首个请求')
   assert.equal(row.live, '—T/s')
+  const dsh = { ...session, statsSource: 'dsh-native' }
+  assert.equal(meanLabel(dsh), '原生请求均速')
+  assert.equal(liveRate(dsh), '—T/s')
+  assert.ok(speedNote(dsh).includes('DSH 原生记录'))
 })
 
 test('popup shows the selected source and all its accounts without invented 5h or 7d windows', () => {
@@ -85,10 +89,11 @@ test('the same Claude model uses the focused account source and its own reset ti
   assert.equal(currentQuota(snapshot).provider, 'gemini-cchost')
   assert.equal(currentQuota(snapshot).card?.windows[0].resetsAt, '2026-11-13T14:00:00Z')
   assert.deepEqual(popupData(snapshot).quotas.map(q => q.value), ['剩余 87.9%', '剩余 95%'])
-  assert.ok(popupData(snapshot).quotas.every(q => q.name.startsWith('cchost · Gemini') && q.brand === 'cchost'))
+  assert.ok(popupData(snapshot).quotas.every(q => q.name.startsWith('Gemini Subscription ')))
   state.focusedConversation!.session = 'claude'
   assert.equal(currentQuota(state).provider, 'claude-cchost')
   assert.equal(popupData(state).quotas[0].value, '剩余 66%')
+  assert.ok(popupData(state).quotas[0].name.startsWith('claude-cchost '))
   state.focusedConversation!.session = 'unseen'
   assert.equal(currentQuota(state).provider, '')
   assert.deepEqual(popupData(state).quotas, [])

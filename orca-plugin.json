@@ -1,9 +1,9 @@
 {
   "manifestVersion": 2,
   "id": "magpie-monitor",
-  "name": "Magpie 用量与速度",
-  "version": "0.4.4",
-  "description": "读取 Magpie 或兼容网关的额度与会话 TPS、Token、缓存统计，支持 Antigravity 原生测速。",
+  "name": "SessionDetail",
+  "version": "0.4.6",
+  "description": "自动绑定并展示你会话相关的Token/缓存率/TPS速度",
   "engines": {
     "orca": ">=1.4.258"
   },
@@ -14,7 +14,7 @@
     "panels": [
       {
         "id": "magpie-monitor",
-        "title": "Magpie 用量与速度",
+        "title": "SessionDetail",
         "icon": "gauge",
         "entry": "src/panel.tsx",
         "ui": "components"
@@ -23,17 +23,17 @@
     "commands": [
       {
         "id": "magpie.refresh",
-        "title": "Magpie：刷新用量与会话速度"
+        "title": "SessionDetail：刷新用量与会话速度"
       },
       {
         "id": "magpie.sessions",
-        "title": "Magpie：查看全部对话与速度"
+        "title": "SessionDetail：查看全部对话与速度"
       }
     ],
     "statusBarItems": [
       {
         "id": "quota5h",
-        "text": "Magpie 额度",
+        "text": "SessionDetail 额度",
         "icon": "gauge",
         "command": "magpie.refresh"
       },

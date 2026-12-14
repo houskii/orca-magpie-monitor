@@ -12,7 +12,7 @@ export function sampleSnapshot(): Snapshot {
   sessions.forEach(session => { const slow=session.session==='chat-b'; Object.assign(session,{ averageTPS:slow?25:100, measuredOutput:slow?100:200, generationMs:slow?4000:2000, measuredRequests:1, startedAt:new Date(instant).toISOString(), statsSource:'magpie' }) })
   sessions.forEach((session, i) => { session.conversation = { session: session.session, orcaSession: `codex-${i}`,
     title: i === 0 ? 'Magpie 网关 用量查询支持' : 'Orca 工作区进度状态',
-    prompt: i === 0 ? '另外orca中能展示具体的对话内容吗？而不只是一串id，完全看不懂这是啥呀' : '帮我查看工作区的进度和会话速度。', updatedAt: instant } })
+    prompt: i === 0 ? '请展示本次示例对话的用量和速度。' : '帮我查看工作区的进度和会话速度。', updatedAt: instant } })
   return { ...emptySnapshot(), checkedAt: instant, selectedSession: sessions[0].key, cards: parseCards({ data: [
     { provider: 'example-provider', name: 'Example', windows: [
       { name: '5 hours', used: 12, resetsAt: '2026-11-13T13:20:00Z' },
@@ -41,7 +41,7 @@ export function cchostSnapshot(source: 'claude' | 'gemini'): Snapshot {
   state.focusedConversation = { session: source, orcaSession: source, title: 'CC Host 会话', workspace: '', agent: 'claude', model }
   state.cards = parseCards({ data: [
     { provider: 'claude-cchost', windows: [{ name: '5 hours', used: 34, resetsAt: '2026-11-13T13:20:00Z' }] },
-    { provider: 'gemini-cchost', balance: '5 hours used 12.1% · 5 hours reset 2026-11-13T14:00:00Z · 7 days used 5%' },
+    { provider: 'gemini-cchost', name: 'Gemini Subscription', balance: '5 hours used 12.1% · 5 hours reset 2026-11-13T14:00:00Z · 7 days used 5%' },
   ] })
   return state
 }

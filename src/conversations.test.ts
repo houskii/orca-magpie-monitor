@@ -3,9 +3,18 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { conversationSQL, parseConversations, readConversations, sessionDatabase } from './conversations'
+import { pathToFileURL } from 'node:url'
+import { conversationSQL, hostDataRoot, parseConversations, readConversations, sessionDatabase } from './conversations'
 import { sessionLabel } from './session-label'
 import { sampleSnapshot } from './fixtures'
+
+test('the same plugin installed in two apps resolves each data directory', () => {
+  const installedModule = ['plugins', 'local.magpie-monitor', 'a'.repeat(64), 'src', 'conversations.ts']
+  const wailmerRoot = join(tmpdir(), 'Wailmer Debug Profile')
+  const orcaRoot = join(tmpdir(), 'Orca Profile')
+  assert.equal(hostDataRoot(pathToFileURL(join(wailmerRoot, ...installedModule)).href), wailmerRoot)
+  assert.equal(hostDataRoot(pathToFileURL(join(orcaRoot, ...installedModule)).href), orcaRoot)
+})
 
 test('local Orca titles and prompts join only the latest exact provider handle', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'magpie-conversations-')), db = join(dir, 'sessions.db')
@@ -66,5 +75,14 @@ test('preview bounds keep plain user text; UI labels use content instead of raw 
   const session = sampleSnapshot().sessions[0]
   assert.equal(sessionLabel(session), 'Magpie 网关 用量查询支持')
   session.conversation!.title = ''
-  assert.ok(sessionLabel(session).startsWith('另外orca'))
+  assert.ok(sessionLabel(session).startsWith('请展示本次'))
+})
+test('DSH option model arrays normalize to the model name for labels and quota rules', () => {
+  const rows = parseConversations([
+    { session: 'dsh-thread', orcaSession: 'orca-dsh', agent: 'dsh', model: '["deepseek-official","deepseek-v4-flash"]', effort: 'high' },
+    { session: 'other', orcaSession: 'orca-other', agent: 'codex', model: '["not","normalized"]' },
+  ])
+  assert.equal(rows[0].model, 'deepseek-v4-flash')
+  assert.equal(rows[0].effort, 'high')
+  assert.equal(rows[1].model, '["not","normalized"]')
 })

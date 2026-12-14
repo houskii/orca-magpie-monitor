@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.6
+
+- Read native DSH session statistics from `$DSH_HOME/sessions` for Token, cache hit rate and request-duration mean speed, without requiring requests to pass through Magpie.
+- Show the DeepSeek Harness agent label and normalize DSH's `[provider, model]` model option for display and quota rules.
+
+## 0.4.5
+
+- Use SessionDetail as the plugin's display name.
+- Edit the locally saved gateway address from the Magpie sidebar.
+- Use gateway-provided quota names across all providers and remove CC Host branding.
+- Resolve remote gateway quota sources to their unique namespaced provider before displaying or refreshing them.
+- Read tab and session data from the host profile that installed the plugin, so Wailmer and Orca each follow their own sessions.
+
 ## 0.4.4
 
 - Read native Antigravity statistics from both current CLI and legacy ACP account directories.

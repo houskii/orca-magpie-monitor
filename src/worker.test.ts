@@ -151,6 +151,38 @@ test('compatible HTTPS gateway prefixes and environment authentication apply to 
   }
 })
 
+test('saving a gateway persists the address and reads only the new gateway without refreshing upstream quotas', async () => {
+  const requests: { url: string; method: string }[] = []
+  let stop: (() => void) | undefined
+  const oldURL = 'http://127.0.0.1:3425', newURL = 'https://gateway.example.com/stats'
+  const send: typeof fetch = async (input, init) => {
+    const url = String(input)
+    requests.push({ url, method: init?.method || 'GET' })
+    const provider = url.startsWith(newURL) ? 'new-source' : 'old-source'
+    return Response.json(url.endsWith('/trace') ? { routes: [] } : { data: [{ provider, balance: '$42' }] })
+  }
+  const module = { default(orca: OrcaWorkerApi) {
+    stop = activateMonitor(orca, { send, background: false, conversations: async () => [], focus: async () => null })
+  }, deactivate() { stop?.() } }
+  const host = mockHost({ capabilities: ['settings:own', 'storage:own'], settings: { baseURL: oldURL } })
+  const worker = await mountWorker(module, { host, commands: ['magpie.refresh', 'magpie.sessions'] })
+  try {
+    assert.equal((await worker.request('monitor.get')).cards[0]?.provider, 'old-source')
+    requests.length = 0
+    await assert.rejects(worker.request('monitor.gateway', { baseURL: 'http://gateway.example.com' }), /统计网关地址无效/)
+    assert.equal(host.data().settings.baseURL, oldURL)
+    assert.deepEqual(requests, [])
+    const snapshot = await worker.request('monitor.gateway', { baseURL: newURL + '/' })
+    assert.equal(host.data().settings.baseURL, newURL)
+    assert.equal(snapshot.baseURL, newURL)
+    assert.deepEqual(snapshot.cards.map(card => card.provider), ['new-source'])
+    assert.deepEqual(requests, [
+      { url: newURL + '/v1/magpie/trace', method: 'GET' },
+      { url: newURL + '/v1/magpie/quotas?kept=1', method: 'GET' },
+    ])
+  } finally { await worker.deactivate() }
+})
+
 test('missing configured authentication stops requests before contacting a gateway', async () => {
   let stop: (() => void) | undefined
   let requests = 0
@@ -260,6 +292,47 @@ test('worker reports transport failures without claiming zero usage or zero spee
   assert.equal(result.sessions.length, 0)
   await worker.deactivate()
 })
+test('remote gateway refresh uses its namespaced quota provider and preserves other gateways', async () => {
+  let stop: (() => void) | undefined, fail = false
+  const posts: string[] = []
+  const cards = [
+    { provider: 'remote-gateway/claude', name: 'Remote Claude', windows: [{ name: '5 hours', used: 12 }] },
+    { provider: 'other-gateway/claude', name: 'Other Claude', windows: [{ name: '5 hours', used: 80 }] },
+  ]
+  const send: typeof fetch = async (input, init) => {
+    const url = String(input)
+    if (url.includes('/trace')) return Response.json({ routes: [rawRoute(1, 'remote-chat', { provider: 'remote-gateway' })] })
+    if (init?.method === 'POST') {
+      posts.push(url)
+      if (fail) throw Error('vendor timeout')
+      cards[0] = { ...cards[0], windows: [{ name: '5 hours', used: 15 }] }
+      return Response.json({ data: [cards[0],
+        { ...cards[1], windows: [{ name: '5 hours', used: 99 }] }] })
+    }
+    return Response.json({ data: cards })
+  }
+  const module = { default(orca: OrcaWorkerApi) { stop = activateMonitor(orca, {
+    send: withUsage(send), background: false, conversations: async () => [],
+    focus: async () => ({ orcaSession: 'current', session: 'remote-chat', workspace: 'workspace', title: '远端对话' }),
+  }) }, deactivate() { stop?.() } }
+  const worker = await mountWorker(module, {
+    host: mockHost({ capabilities: ['settings:own', 'storage:own'] }), commands: ['magpie.refresh', 'magpie.sessions'],
+  })
+  await worker.request('monitor.get')
+  const refreshed = await worker.request('monitor.refresh')
+  assert.equal(refreshed.quotaError, null)
+  assert.equal(refreshed.cards.find(card => card.provider === 'remote-gateway/claude')?.windows[0].used, 15)
+  assert.equal(refreshed.cards.find(card => card.provider === 'other-gateway/claude')?.name, 'Other Claude')
+  assert.equal(popupData(refreshed).quotas[0].value, '剩余 85%')
+  fail = true
+  const stale = await worker.request('monitor.refresh')
+  assert.ok(stale.quotaError?.includes('Remote Claude 刷新失败'))
+  assert.equal(stale.cards.find(card => card.provider === 'remote-gateway/claude')?.windows[0].used, 15)
+  assert.equal(posts.length, 2)
+  assert.ok(posts.every(url => url.endsWith('/quotas/refresh?provider=remote-gateway%2Fclaude')))
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
 test('status bar shows only the current mean while the popup still opens all sessions', async () => {
   let stop: (() => void) | undefined, at = instant, tick = 0, shown: unknown
   const speeds = [10,40,100,200]
@@ -288,7 +361,8 @@ test('following the current cchost session switches both the status bar and refr
   let stop: (() => void) | undefined
   let session = 'gemini'
   const model = 'claude-sonnet-5-5', posts: string[] = [], sources = ['claude', 'gemini']
-  const cards = sources.map((s, i) => ({ provider: s + '-cchost', windows: [{ name: '5 hours', used: 20 + i * 50 }] }))
+  const cards = sources.map((s, i) => ({ provider: s + '-cchost', name: i ? 'Gemini Subscription' : 'Claude Subscription',
+    windows: [{ name: '5 hours', used: 20 + i * 50 }] }))
   const send: typeof fetch = async (input, init) => {
     const url = new URL(String(input))
     if (url.pathname.endsWith('/trace')) return Response.json({
@@ -315,8 +389,8 @@ test('following the current cchost session switches both the status bar and refr
     assert.equal(popupData(claude).quotas[0]?.value, '剩余 80%')
     assert.deepEqual(posts, ['gemini-cchost', 'claude-cchost'])
     const updates = host.callsOf('statusBar.update').map(x => JSON.stringify(x))
-    assert.ok(updates.some(x => x.includes('cchost · Gemini 5h 余30%')))
-    assert.ok(updates.some(x => x.includes('cchost · Claude 5h 余80%')))
+    assert.ok(updates.some(x => x.includes('Gemini Subscription 5h 余30%')))
+    assert.ok(updates.some(x => x.includes('Claude Subscription 5h 余80%')))
   } finally { await worker.deactivate() }
 })
 
@@ -452,6 +526,37 @@ test('native storage failures are logged once and never erase a previously measu
   const retained = await worker.request('monitor.refresh')
   assert.equal(worker.logs.length, 2)
   assert.equal(retained.sessions[0].averageTPS, 71.5)
+  await worker.deactivate()
+})
+
+test('native DSH counters do not wait for Magpie gateway requests and label the DSH source', async () => {
+  let stop: (() => void) | undefined, reads = 0
+  const focus: FocusedConversation = { orcaSession: 'native-dsh-orca', session: 'native-dsh-thread', workspace: 'workspace',
+    title: 'DSH 原生会话', agent: 'dsh', model: 'deepseek-v4-flash', effort: 'high' }
+  const seed = sampleSnapshot().sessions[0]
+  const dshNative = async () => ({ ...seed, key: 'native-dsh-test', session: focus.session, agent: 'dsh',
+    requestedModel: focus.model, model: focus.model!, statsSource: 'dsh-native', averageTPS: ++reads * 20,
+    totalTokens: 12345, cacheHitRate: .5, conversation: { ...focus, prompt: '', updatedAt: instant, running: true } })
+  const module = { default(orca: OrcaWorkerApi) {
+    stop = activateMonitor(orca, { send: async () => { throw Error('gateway offline') }, background: false,
+      conversations: async () => [], focus: async () => focus, dshNative })
+  }, deactivate() { stop?.() } }
+  const host = mockHost({ capabilities: ['storage:own', 'settings:own'], settings: { showQuota: false } })
+  const worker = await mountWorker(module, { host, commands: ['magpie.refresh', 'magpie.sessions'] })
+  await worker.request('monitor.refresh')
+  const first = await worker.request('monitor.get')
+  assert.equal(first.sessions[0].statsSource, 'dsh-native')
+  assert.equal(first.sessions[0].averageTPS, 20)
+  await worker.request('monitor.refresh')
+  const second = await worker.request('monitor.get')
+  assert.equal(second.sessions[0].averageTPS, 40)
+  const bar = host.callsOf('statusBar.update').filter(c => (c as { id: string }).id === 'speed').at(-1) as { text: string; tooltip: string; tone: string }
+  assert.ok(bar.text.includes('40T/s'))
+  assert.ok(bar.text.includes('原生请求均速'))
+  assert.ok(bar.text.includes('Token 12.3K'))
+  assert.ok(bar.tooltip.includes('DSH 原生记录'))
+  assert.ok(bar.tooltip.includes('含首字等待'))
+  assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })
 

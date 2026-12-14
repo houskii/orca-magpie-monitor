@@ -2,6 +2,35 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel'
 import { sampleSnapshot } from './fixtures'
 import { parseCards } from './metrics'
+test('the gateway editor rejects an invalid URL and saves the new address explicitly', async () => {
+  let data = sampleSnapshot()
+  const saved: string[] = []
+  const view = await mount(panel, { host: mockHost({ requests: {
+    'monitor.get': () => data,
+    'monitor.gateway': input => {
+      saved.push(input.baseURL)
+      data = { ...data, baseURL: input.baseURL }
+      return data
+    },
+  } }) })
+  const input = { label: '网关地址' }, save = { text: '保存网关地址' }
+  const settings = view.findAll({ type: 'Collapsible' }).find(item => item.props.title === '统计网关')
+  assert.ok(settings)
+  await view.toggle(settings)
+  assert.equal(view.valueOf(input), 'http://127.0.0.1:3425')
+  await view.type(input, 'http://gateway.example.com', { replace: true })
+  await view.press(save)
+  assert.ok(view.find({ text: '请输入有效的本机 HTTP 或 HTTPS 网关地址。' }))
+  assert.deepEqual(saved, [])
+  await view.type(input, 'https://gateway.example.com/stats/', { replace: true })
+  assert.deepEqual(saved, [])
+  await view.press(save)
+  assert.deepEqual(saved, ['https://gateway.example.com/stats'])
+  assert.equal(view.valueOf(input), saved[0])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('ignored models leave session metrics visible without quota controls, cards or errors', async () => {
   const data = sampleSnapshot(), session = data.sessions[0]
   data.ignoredQuotaModels = ['gpt']
@@ -54,6 +83,19 @@ test('native session cards show native request TPS and its timing definition', a
   const view = await mount(panel, { host: mockHost({ requests: { 'monitor.get': () => data } }) })
   assert.ok(view.find({ text: '原生请求均速 52.3T/s' }))
   assert.ok(view.find({ text: '已关联 Antigravity 原生测速；每个请求结束后更新均速。' }))
+  assert.ok(view.find({ text: '实时 —T/s' }))
+  assert.deepEqual(view.errors, []); assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+test('DSH native session cards show the DSH source and timing definition', async () => {
+  const data = sampleSnapshot(), s = data.sessions[0]
+  Object.assign(s, { statsSource: 'dsh-native', agent: 'dsh', model: 'deepseek-v4-flash', averageTPS: 52.3 })
+  data.focusedConversation = { orcaSession: s.conversation!.orcaSession, session: s.session, workspace: 'workspace',
+    title: s.conversation!.title, agent: 'dsh', model: 'deepseek-v4-flash', effort: 'high' }
+  const view = await mount(panel, { host: mockHost({ requests: { 'monitor.get': () => data } }) })
+  assert.ok(view.find({ text: '原生请求均速 52.3T/s' }))
+  assert.ok(view.find({ text: 'DeepSeek Harness / deepseek-v4-flash / high' }))
+  assert.ok(view.find({ text: '已关联 DSH 原生测速；每个请求结束后更新均速。' }))
   assert.ok(view.find({ text: '实时 —T/s' }))
   assert.deepEqual(view.errors, []); assert.deepEqual(view.warnings, [])
   await view.unmount()

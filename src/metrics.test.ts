@@ -90,6 +90,35 @@ test('multiple accounts without valid percentage readings have no invented mean'
   assert.ok(binding.message.includes('2 个账号'))
 })
 
+test('remote gateway quotas resolve to their unique namespaced provider', () => {
+  const cards = parseCards({ data: [
+    { provider: 'remote-gateway/claude', name: 'Remote Claude', windows: [{ name: '5 hours', used: 12 }] },
+    { provider: 'remote-gateway-other/claude', name: 'Other Claude', windows: [{ name: '5 hours', used: 80 }] },
+  ] })
+  for (const selection of ['auto', 'remote-gateway']) {
+    const binding = quotaSelection(cards, selection, 'remote-gateway')
+    assert.equal(binding.provider, 'remote-gateway/claude')
+    assert.equal(binding.card?.windows[0].remaining, 88)
+    assert.equal(binding.label, 'Remote Claude')
+    assert.equal(binding.cards.length, 1)
+  }
+  assert.equal(quotaSelection(cards.slice(1), 'auto', 'remote-gateway').card, undefined)
+})
+
+test('remote quota resolution preserves exact providers and does not mix account types', () => {
+  const cards = parseCards({ data: [
+    { provider: 'remote-gateway', balance: '$12' },
+    { provider: 'remote-gateway/claude', windows: [{ name: '5 hours', used: 12 }] },
+    { provider: 'remote-gateway/codex', windows: [{ name: '5 hours', used: 80 }] },
+  ] })
+  assert.equal(quotaSelection(cards, 'auto', 'remote-gateway').card?.balance, '$12')
+  const ambiguous = quotaSelection(cards.slice(1), 'auto', 'remote-gateway')
+  assert.equal(ambiguous.provider, 'remote-gateway')
+  assert.equal(ambiguous.card, undefined)
+  assert.equal(ambiguous.cards.length, 0)
+  assert.equal(quotaSelection(cards, 'remote-gateway/claude').card?.windows[0].remaining, 88)
+})
+
 test('account quota means group identical windows and exclude missing or failed readings', () => {
   const cards = parseCards({ data: [
     { provider: 'example-provider', windows: [{ name: '5 hours', used: 100, resetsAt: '2026-11-18T12:00:00Z' }, { name: '7 days', used: 60 }] },

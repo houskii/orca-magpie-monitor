@@ -1,3 +1,4 @@
+export const DEFAULT_GATEWAY_URL = 'http://127.0.0.1:3425'
 export type QuotaWindow = { name: string; pool?: string; used: number | null; remaining: number | null; resetsAt: string | null; display: string; text: boolean; samples?: number }
 export type QuotaCard = { key: string; provider: string; name: string; windows: QuotaWindow[]; balance?: string; averaged?: boolean; error: string | null; readAt: string | null }
 export type ConversationAgent = { agent?: string; model?: string; effort?: string }
@@ -22,11 +23,12 @@ export type Snapshot = {
 }
 export const emptySnapshot = (): Snapshot => ({ checkedAt: 0, cards: [], sessions: [], quotaError: null,
   showQuota: true, quotaProvider: 'auto', ignoredQuotaModels: [],
-  speedError: null, conversationError: null, selectedSession: '', baseURL: 'http://127.0.0.1:3425', focusedConversation: null, focusError: null })
+  speedError: null, conversationError: null, selectedSession: '', baseURL: DEFAULT_GATEWAY_URL, focusedConversation: null, focusError: null })
 declare module 'orca' {
   interface PluginRequests {
     'monitor.get': { output: Snapshot }
     'monitor.refresh': { output: Snapshot }
+    'monitor.gateway': { input: { baseURL: string }; output: Snapshot }
     'monitor.select': { input: { session: string }; output: Snapshot }
     'monitor.popup': { output: { opened: boolean } }
     'monitor.quota': { input: { enabled?: boolean; provider?: string }; output: Snapshot }

@@ -1,20 +1,22 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { emptySnapshot, type ConversationPreview, type FocusedConversation, type Session, type Snapshot } from './protocol'
-import { cchostSource, quotaSelection, gatewayBaseURL, parseCards, SessionMeter } from './metrics'
+import { quotaSelection, gatewayBaseURL, parseCards, SessionMeter } from './metrics'
 import { readConversations } from './conversations'
 import { sessionLabel, statusSessionText, truncateStatusText } from './session-label'
-import { cachePercent, compactTokens, conversationAgentLabel, currentQuota, currentSession, liveRate, meanLabel, quotaLabel, quotaTone, quotaWindowName, quotaWindows, rate, resetTime, speedNote, statusSessions, speedTone, speedValue } from './presentation'
+import { cachePercent, compactTokens, conversationAgentLabel, currentQuota, currentSession, isNativeAgent, isNativeStats, liveRate, meanLabel, quotaLabel, quotaTone, quotaWindowName, quotaWindows, rate, resetTime, speedNote, statusSessions, speedTone, speedValue } from './presentation'
 import { readFocus, watchFocus } from './focus'
 import { createPopup, type MonitorPopup } from './popup'
 import { attachUsage, readSessionUsage, usageKey, type SessionUsage } from './usage-source'
 import { boundedJSON, MAX_SESSIONS, panelSnapshot } from './bounds'
 import { readAntigravitySession } from './antigravity-source'
+import { readDshSession } from './dsh-source'
 import { parseIgnoredQuotaModels } from './model-filter'
 
 type MonitorOptions = { send?: typeof fetch; clock?: () => number; background?: boolean;
   conversations?: (sessions: string[]) => Promise<ConversationPreview[]>;
   focus?: () => Promise<FocusedConversation | null>;
   native?: typeof readAntigravitySession;
+  dshNative?: typeof readDshSession;
   popup?: MonitorPopup }
 let stop: (() => void) | undefined
 export function activateMonitor(orca: OrcaWorkerApi, options: MonitorOptions = {}): () => void {
@@ -91,8 +93,8 @@ export function activateMonitor(orca: OrcaWorkerApi, options: MonitorOptions = {
     const sessions = statusSessions(state), focus = state.focusedConversation
     for (let i = 0; i < 3; i++) {
       const s = sessions[i], id = i === 0 ? 'speed' : `speed${i + 1}`
-      const speedError = s?.statsSource === 'antigravity-native' ? null : state.speedError
-      const suffix = s ? `${cchostSource(s.provider) ? ' · ' + cchostSource(s.provider) : ''} [Token ${compactTokens(s.totalTokens)}][缓存 ${cachePercent(s.cacheHitRate)}]` : ''
+      const speedError = isNativeStats(s) ? null : state.speedError
+      const suffix = s ? ` [Token ${compactTokens(s.totalTokens)}][缓存 ${cachePercent(s.cacheHitRate)}]` : ''
       await update({ id, icon: 'zap', visible: !!s || i === 0,
         text: s ? statusSessionText(s, 64 - suffix.length) + suffix : focus ? `—T/s · 当前对话${focus.session ? '暂无测速数据' : '等待会话信息'}` : '—T/s · 等待当前会话',
         tone: speedError ? 'warning' : s && s.averageTPS !== null ? speedTone(speedValue(s)) : 'neutral',
@@ -121,21 +123,24 @@ export function activateMonitor(orca: OrcaWorkerApi, options: MonitorOptions = {
       }
       await publish()
       // Local native counters must not wait behind another session's gateway calls.
-      if (state.checkedAt && state.focusedConversation?.agent === 'antigravity') void nativeUsage(false).catch(() => {})
-      if(state.checkedAt&&state.focusedConversation?.session&&(!currentSession(state)||state.focusedConversation.agent==='antigravity'&&clock()-usageAt>=5000))void sessionUsage(state.baseURL,false).catch(()=>{})
+      if (state.checkedAt && isNativeAgent(state.focusedConversation?.agent)) void nativeUsage(false).catch(() => {})
+      if(state.checkedAt&&state.focusedConversation?.session&&(!currentSession(state)||isNativeAgent(state.focusedConversation.agent)&&clock()-usageAt>=5000))void sessionUsage(state.baseURL,false).catch(()=>{})
     })().finally(() => { focusTask = null })
     return focusTask
   }
   function nativeUsage(force: boolean): Promise<void> {
     const focus = state.focusedConversation, current = currentSession(state)
-    if (focus?.agent !== 'antigravity' || !focus.session || current && current.statsSource !== 'antigravity-native') return Promise.resolve()
-    const key = JSON.stringify([focus.orcaSession, focus.session])
+    const agent = focus?.agent
+    if ((agent !== 'antigravity' && agent !== 'dsh') || !focus?.session || current && !isNativeStats(current)) return Promise.resolve()
+    const key = JSON.stringify([agent, focus.orcaSession, focus.session])
     if (nativeTask?.key === key) return nativeTask.task
     if (!force && nativeKey === key && clock() - nativeAt < 5000) return Promise.resolve()
     nativeKey = key; nativeAt = clock()
     const task = (async () => {
       try {
-        const native = await (options.native || readAntigravitySession)(focus, clock())
+        const native = agent === 'dsh'
+          ? await (options.dshNative || readDshSession)(focus, clock())
+          : await (options.native || readAntigravitySession)(focus, clock())
         if (stopped || state.focusedConversation?.orcaSession !== focus.orcaSession || state.focusedConversation.session !== focus.session) return
         if (native) {
           nativeFailure = ''
@@ -149,7 +154,7 @@ export function activateMonitor(orca: OrcaWorkerApi, options: MonitorOptions = {
         // making a missing storage layout look like a session with no requests.
         if (!stopped && state.focusedConversation?.orcaSession === focus.orcaSession && state.focusedConversation.session === focus.session) {
           const reason = error instanceof Error ? error.message : 'Native statistics unavailable'
-          const message = `Antigravity native statistics: ${reason.slice(0, 180)}`
+          const message = `${agent === 'dsh' ? 'DSH' : 'Antigravity'} native statistics: ${reason.slice(0, 180)}`
           if (nativeFailure !== message) orca.log(message)
           nativeFailure = message
         }
@@ -162,8 +167,8 @@ export function activateMonitor(orca: OrcaWorkerApi, options: MonitorOptions = {
     const focus=state.focusedConversation
     if(!focus?.session)return
     const current=currentSession(state)
-    if(current&&current.statsSource!=='antigravity-native')return
-    if(focus.agent==='antigravity'){
+    if(current&&!isNativeStats(current))return
+    if(isNativeAgent(focus.agent)){
       await nativeUsage(false)
       if (currentSession(state)) return
     }
@@ -190,8 +195,8 @@ export function activateMonitor(orca: OrcaWorkerApi, options: MonitorOptions = {
     const requestedFocus=state.focusedConversation?.session
     usageTask=(async()=>{
       await restoreCurrentHistory(base)
-      if(state.speedError&&currentSession(state)?.statsSource==='antigravity-native'){await publish();return}
-      const targets=new Map(state.sessions.filter(s=>s.statsSource!=='antigravity-native').map(s=>[usageKey(s),s]))
+      if(state.speedError&&isNativeStats(currentSession(state))){await publish();return}
+      const targets=new Map(state.sessions.filter(s=>!isNativeStats(s)).map(s=>[usageKey(s),s]))
       for(const key of usage.keys())if(!targets.has(key))usage.delete(key)
       const tasks=[...targets.values()].filter(s=>{
         const old=usage.get(usageKey(s))
@@ -303,8 +308,8 @@ export function activateMonitor(orca: OrcaWorkerApi, options: MonitorOptions = {
     quotaTask = task
     return task
   }
-  async function refresh(force = false): Promise<Snapshot> {
-    if (pending) { await pending; if (!force) return state }
+  async function refresh(force = false, refreshQuota = force): Promise<Snapshot> {
+    while (pending) { await pending; if (!force) return state }
     let quotaBase: string | undefined
     pending = (async () => {
       try {
@@ -344,15 +349,15 @@ export function activateMonitor(orca: OrcaWorkerApi, options: MonitorOptions = {
     })()
     try { await pending } finally { pending = null }
     if (focusTask) await focusTask
-    if (state.focusedConversation?.agent === 'antigravity') await nativeUsage(force)
+    if (isNativeAgent(state.focusedConversation?.agent)) await nativeUsage(force)
     if (force && quotaBase && quotaBase === state.baseURL) {
       if (state.quotaProvider === 'auto' && state.focusedConversation?.session && !currentSession(state))
         await restoreCurrentHistory(quotaBase)
       await quotaTask
-      await quotas(quotaBase, true)
+      await quotas(quotaBase, refreshQuota)
     } else if (quotaBase && quotaBase === state.baseURL && clock() - quotaAt >= 30_000)
       void quotas(quotaBase, false).catch(() => {})
-    if (force && usageTask && currentSession(state)?.statsSource !== 'antigravity-native') await usageTask
+    if (force && usageTask && !isNativeStats(currentSession(state))) await usageTask
     return panelSnapshot(state)
   }
   orca.panels.handle('monitor.get', async () => {
@@ -361,6 +366,18 @@ export function activateMonitor(orca: OrcaWorkerApi, options: MonitorOptions = {
     return panelSnapshot(state)
   })
   orca.panels.handle('monitor.refresh', () => refresh(true))
+  orca.panels.handle('monitor.gateway', async input => {
+    const address = input?.baseURL
+    let baseURL: string
+    try {
+      if (typeof address !== 'string' || address.length > 2048) throw new Error('invalid address')
+      baseURL = gatewayBaseURL(address.trim())
+    } catch { throw Object.assign(new Error('统计网关地址无效'), { code: 'invalid_params' }) }
+    writingSettings = true
+    try { await orca.settings.set('baseURL', baseURL) }
+    finally { writingSettings = false }
+    return refresh(true, false)
+  })
   orca.panels.handle('monitor.quota', async ({ enabled, provider }) => {
     if (enabled !== undefined && typeof enabled !== 'boolean' || provider !== undefined && (typeof provider !== 'string' || !provider.trim() || provider.length > 256))
       throw Object.assign(new Error('额度设置无效'), { code: 'invalid_params' })
@@ -379,7 +396,7 @@ export function activateMonitor(orca: OrcaWorkerApi, options: MonitorOptions = {
   })
   orca.commands.register('magpie.refresh', async () => {
     const updated = await refresh(true)
-    return `Magpie：${updated.sessions.length} 个会话，${updated.cards.length} 张额度卡片。详情见右侧 Magpie 面板。`
+    return `SessionDetail：${updated.sessions.length} 个会话，${updated.cards.length} 张额度卡片。详情见右侧 SessionDetail 面板。`
   })
   orca.commands.register('magpie.sessions', async () => { await popup.show(state) })
   orca.panels.handle('monitor.popup', async () => { await popup.show(state); return { opened: true } })

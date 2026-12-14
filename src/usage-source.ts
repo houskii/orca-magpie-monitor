@@ -41,7 +41,7 @@ export function attachUsage(sessions:Session[],cache:Map<string,SessionUsage>):S
   const counts=new Map<string,number>()
   for(const s of sessions)counts.set(usageKey(s),(counts.get(usageKey(s))||0)+1)
   return sessions.map(s=>{
-    if(s.statsSource==='antigravity-native')return s
+    if(s.statsSource==='antigravity-native'||s.statsSource==='dsh-native')return s
     const stats=cache.get(usageKey(s))
     // The aggregate belongs to the whole session. Keep it on the parent row,
     // and do not copy it into children that share the same session ID.

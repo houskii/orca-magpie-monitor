@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { watch, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
-import { conversationAgent, orcaDataRoot, readSQLite, sessionDatabase } from './conversations'
+import { conversationAgent, hostDataRoot, readSQLite, sessionDatabase } from './conversations'
 import type { FocusedConversation } from './protocol'
 
 type Obj = Record<string, any>
@@ -42,7 +42,7 @@ async function readSmallJSON(path: string): Promise<Obj> {
   if ((await stat(path)).size > 64 * 1024) throw new Error('Orca focus metadata too large')
   return object(JSON.parse(await readFile(path, 'utf8')))
 }
-export async function readFocus(root = orcaDataRoot()): Promise<FocusedConversation | null> {
+export async function readFocus(root = hostDataRoot()): Promise<FocusedConversation | null> {
   const id = (await readSmallJSON(join(root, 'orca-profile-index.json'))).activeProfileId
   if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('Orca profile unavailable')
   const profile = join(root, 'profiles', id)
@@ -77,7 +77,7 @@ export async function readFocus(root = orcaDataRoot()): Promise<FocusedConversat
 }
 
 /** Wake on saved UI changes; the worker also polls in case a watch event is lost. */
-export function watchFocus(onChange: () => void, root = orcaDataRoot()): () => void {
+export function watchFocus(onChange: () => void, root = hostDataRoot()): () => void {
   let stopped=false, profileId='', rootWatch:FSWatcher|undefined, profileWatch:FSWatcher|undefined
   const files=new Map<string,FSWatcher>()
   function direct(path:string,changed:()=>void):void{

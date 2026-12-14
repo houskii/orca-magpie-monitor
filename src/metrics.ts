@@ -1,4 +1,4 @@
-import type { QuotaCard, QuotaWindow, Session } from './protocol'
+import { DEFAULT_GATEWAY_URL, type QuotaCard, type QuotaWindow, type Session } from './protocol'
 export type Route = {
   id: string; agent: string; session: string; subagent: string; folder: string; model: string; requestedModel: string; provider: string; quotaProvider: string;
   done: boolean; status: number; canceled: boolean; time: number; contentAt: number; estimatedTokens: number | null;
@@ -11,7 +11,7 @@ const number = (v: unknown): number => typeof v === 'number' && Number.isFinite(
 const word = (v: unknown): string => typeof v === 'string' ? v.slice(0, 256).replace(/[\r\n\0]/g, ' ') : ''
 const time = (v: unknown): number => typeof v === 'string' && Number.isFinite(Date.parse(v)) ? Date.parse(v) : 0
 export function gatewayBaseURL(value: unknown): string {
-  const url = new URL(typeof value === 'string' ? value : 'http://127.0.0.1:3425')
+  const url = new URL(typeof value === 'string' ? value : DEFAULT_GATEWAY_URL)
   const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
   if (!(url.protocol === 'https:' || url.protocol === 'http:' && loopback)
       || url.username || url.password || url.search || url.hash)
@@ -170,18 +170,15 @@ function averageQuota(cards: QuotaCard[], provider: string, label: string): Quot
         resetsAt: group.resets.sort((a, b) => Date.parse(a) - Date.parse(b))[0] || null }
     }) }
 }
-export function cchostSource(provider: string): string | undefined {
-  if (provider === 'claude-cchost') return 'cchost · Claude'
-  if (provider === 'gemini-cchost') return 'cchost · Gemini'
-}
-
 export function quotaSelection(cards: QuotaCard[], selection = 'auto', sessionProvider?: string) {
   const automatic = !selection || selection === 'auto'
   const first = cards.find(c => !c.error && (c.balance || c.windows.some(w => w.remaining !== null || w.display)))
     || cards.find(c => !c.error) || cards[0]
-  const provider = automatic ? sessionProvider ?? first?.provider ?? '' : selection
+  const requested = automatic ? sessionProvider ?? first?.provider ?? '' : selection
+  const nested = [...new Set(cards.filter(card => requested && card.provider.startsWith(requested + '/')).map(card => card.provider))]
+  const provider = !cards.some(card => card.provider === requested) && nested.length === 1 ? nested[0] : requested
   const matches = cards.filter(card => card.provider === provider)
-  const label = cchostSource(provider) || matches[0]?.name || provider || '网关'
+  const label = matches[0]?.name || provider || '网关'
   const card = matches.length === 1 ? matches[0] : averageQuota(matches, provider, label)
   const message = automatic && sessionProvider === '' ? '等待当前会话的网关请求来确认额度来源。'
     : matches.length > 1 ? `${label} 共 ${matches.length} 个账号，同名额度窗口按有效读数取算术平均。下方保留各账号明细。`

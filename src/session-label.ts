@@ -1,6 +1,6 @@
 import type { Session } from './protocol'
 import { modelCategory, type ModelCategory } from './model-icon'
-import { rate } from './presentation'
+import { isNativeStats, rate } from './presentation'
 export const excerpt = (text: string, length = 80): string => {
   const plain = text.replace(/\s+/g, ' ').trim()
   return plain.length > length ? plain.slice(0, length) + '…' : plain
@@ -32,7 +32,7 @@ export function statusSessionText(session: Session, maxLength = 64): string {
   const limit = category ? statusTitleLength[category] : 17
   const title = Array.from(sessionLabel(session).replace(/\s+/g, ' ').trim())
   const label = title.slice(0, limit).join('') + (title.length > limit ? '…' : '')
-  const prefix = `${rate(session.averageTPS)}${session.statsSource === 'antigravity-native' ? ' 原生请求均速' : ''} · ${category ? `[${category}] ` : ''}`
+  const prefix = `${rate(session.averageTPS)}${isNativeStats(session) ? ' 原生请求均速' : ''} · ${category ? `[${category}] ` : ''}`
   return prefix.length >= maxLength ? truncateStatusText(prefix, maxLength)
     : prefix + truncateStatusText(label, maxLength - prefix.length)
 }
